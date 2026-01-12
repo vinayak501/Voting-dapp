@@ -1,76 +1,68 @@
 import * as anchor from '@coral-xyz/anchor'
 import { Program } from '@coral-xyz/anchor'
-import { Keypair } from '@solana/web3.js'
+import { Keypair, PublicKey } from '@solana/web3.js'
 import { Counter } from '../target/types/counter'
+import {Voting} from '../target/types//voting'; 
+import idl from "../target/idl/voting.json";
+import { BankrunProvider, startAnchor } from "anchor-bankrun";
+import { buffer } from 'stream/consumers';
 
-describe('counter', () => {
-  // Configure the client to use the local cluster.
-  const provider = anchor.AnchorProvider.env()
-  anchor.setProvider(provider)
-  const payer = provider.wallet as anchor.Wallet
+const votingAddress = new PublicKey("Count3AcZucFDPSFBAeHkQ6AvttieKUkyJ8HiQGhQwe");
 
-  const program = anchor.workspace.Counter as Program<Counter>
+describe('voting', () => {
 
-  const counterKeypair = Keypair.generate()
+  let context;
+  let provider;
+  let votingProgram;
 
-  it('Initialize Counter', async () => {
-    await program.methods
-      .initialize()
-      .accounts({
-        counter: counterKeypair.publicKey,
-        payer: payer.publicKey,
-      })
-      .signers([counterKeypair])
-      .rpc()
+  beforeEach(async () => {
+    context = await startAnchor("", [{name:"voting",programId:votingAddress}], []);
+    provider = new BankrunProvider(context);
 
-    const currentCount = await program.account.counter.fetch(counterKeypair.publicKey)
-
-    expect(currentCount.count).toEqual(0)
+    votingProgram = new Program<Voting>(
+      idl,
+      provider,
+    );
   })
 
-  it('Increment Counter', async () => {
-    await program.methods.increment().accounts({ counter: counterKeypair.publicKey }).rpc()
+  test("Initialize Poll" , async () => {
+    await votingProgram.methods.initializePoll(
+      new anchor.BN(1),
+      new anchor.BN(0),
+      new anchor.BN(1868149031),
+      "what is your fav type of peanut butter?"
+    ).rpc();
 
-    const currentCount = await program.account.counter.fetch(counterKeypair.publicKey)
+    const [pollAddress] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("poll"), // Add this prefix!
+        new anchor.BN(1).toArrayLike(Buffer, 'le', 8)
+      ],
+      votingAddress
+    )
 
-    expect(currentCount.count).toEqual(1)
-  })
+    const poll = await votingProgram.account.poll.fetch(pollAddress);
+    console.log(poll);
 
-  it('Increment Counter Again', async () => {
-    await program.methods.increment().accounts({ counter: counterKeypair.publicKey }).rpc()
+    expect(poll.pollId.toNumber()).toEqual(1);
+    expect(poll.pollDescription).toEqual("what is your fav type of peanut butter?");
+    expect(poll.pollStart.toNumber()).toBeLessThan(poll.pollEnd.toNumber());
+  });
 
-    const currentCount = await program.account.counter.fetch(counterKeypair.publicKey)
+  it("initialize candidate",async () => {
+    await votingProgram.methods.initializeCandidate(
+      "Smooth",
+      new anchor.BN(1),
+    ).rpc();
 
-    expect(currentCount.count).toEqual(2)
-  })
+    await votingProgram.methods.initializeCandidate(
+      "Crunchy",
+      new anchor.BN(1),
+    ).rpc();
+  });
 
-  it('Decrement Counter', async () => {
-    await program.methods.decrement().accounts({ counter: counterKeypair.publicKey }).rpc()
+  it("vote" ,async () => {
 
-    const currentCount = await program.account.counter.fetch(counterKeypair.publicKey)
-
-    expect(currentCount.count).toEqual(1)
-  })
-
-  it('Set counter value', async () => {
-    await program.methods.set(42).accounts({ counter: counterKeypair.publicKey }).rpc()
-
-    const currentCount = await program.account.counter.fetch(counterKeypair.publicKey)
-
-    expect(currentCount.count).toEqual(42)
-  })
-
-  it('Set close the counter account', async () => {
-    await program.methods
-      .close()
-      .accounts({
-        payer: payer.publicKey,
-        counter: counterKeypair.publicKey,
-      })
-      .rpc()
-
-    // The account should no longer exist, returning null.
-    const userAccount = await program.account.counter.fetchNullable(counterKeypair.publicKey)
-    expect(userAccount).toBeNull()
   })
 })
+
